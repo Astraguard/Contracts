@@ -5,45 +5,77 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Soroban network limit on contract code size (contract_max_size_bytes, 128 KiB).
+  # If the network setting changes, update this value.
+  WASM_SIZE_LIMIT_BYTES: 131072
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32v1-none
-          components: rustfmt, clippy
+      # Installs exactly the toolchain, target and components pinned in
+      # rust-toolchain.toml, so CI and local builds match.
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup show
 
       - uses: Swatinem/rust-cache@v2
+
+      # Pinned stellar-cli. Keep in sync with the version in README.md.
+      - name: Install stellar-cli
+        uses: stellar/stellar-cli@v30.0.1
 
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets
-
-      - name: Build contracts (wasm32v1-none)
-        run: cargo build --target wasm32v1-none --release
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run tests
         run: cargo test --workspace
 
-      - name: Install Stellar CLI
+      - name: Build contracts (stellar contract build, optimized)
         run: |
-          curl -sSL https://raw.githubusercontent.com/stellar/stellar-cli/main/install.sh \
-            | bash -s -- --yes
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          stellar --version
+          bash scripts/build.sh
 
-      - name: Run scripts/build.sh (stellar contract optimize)
-        run: bash scripts/build.sh
+      - name: Check wasm size budget
+        run: |
+          set -euo pipefail
+          status=0
+          for wasm in target/wasm32v1-none/release/*.wasm; do
+            size=$(wc -c < "$wasm")
+            echo "$(basename "$wasm"): ${size} bytes (limit ${WASM_SIZE_LIMIT_BYTES})"
+            if (( size > WASM_SIZE_LIMIT_BYTES )); then
+              echo "::error file=${wasm}::$(basename "$wasm") is ${size} bytes, over the ${WASM_SIZE_LIMIT_BYTES}-byte limit"
+              status=1
+            fi
+          done
+          exit "$status"
+
+      - name: Upload wasm artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: contracts-wasm
+          path: target/wasm32v1-none/release/*.wasm
+          if-no-files-found: error
 
   validate-deployments:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Validate deployments JSON structure
         run: |

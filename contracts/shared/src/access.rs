@@ -11,7 +11,7 @@ enum AccessKey {
 /// `signers` must authorise the transaction for the guarded action to
 /// proceed.  Used for both the oracle role and the per-escrow arbiter role.
 #[contracttype]
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MultisigConfig {
     /// The ordered set of eligible signers.
     pub signers: Vec<Address>,
@@ -28,7 +28,7 @@ impl MultisigConfig {
     ///
     /// Panics (via `require_auth`) if any required signer's authorisation is
     /// missing from the transaction.
-    pub fn require_multisig_auth(&self, env: &Env) {
+    pub fn require_multisig_auth(&self, _env: &Env) {
         let count = self.signers.len();
         if self.threshold == 0 {
             panic!("multisig threshold must be at least 1");

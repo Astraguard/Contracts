@@ -16,7 +16,7 @@
 #[cfg(test)]
 mod test;
 
-use astraguard_shared::{access, access::MultisigConfig, timelock, ttl};
+use astraguard_shared::{access, access::MultisigConfig, events, timelock, ttl};
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, token, Address, BytesN, Env, Symbol,
 };
@@ -159,7 +159,8 @@ impl EscrowContract {
             .set(&DataKey::EscrowCount, &(escrow_id + 1));
         ttl::bump_instance(&env);
 
-        env.events().publish(
+        events::publish(
+            &env,
             (Symbol::new(&env, "created"), escrow_id),
             (buyer, seller, amount),
         );
@@ -202,8 +203,11 @@ impl EscrowContract {
             &escrow.amount,
         );
 
-        env.events()
-            .publish((Symbol::new(&env, "released"), escrow_id), escrow.amount);
+        events::publish(
+            &env,
+            (Symbol::new(&env, "released"), escrow_id),
+            escrow.amount,
+        );
 
         Ok(())
     }
@@ -237,8 +241,7 @@ impl EscrowContract {
         );
         ttl::bump_instance(&env);
 
-        env.events()
-            .publish((Symbol::new(&env, "disputed"), escrow_id), reason);
+        events::publish(&env, (Symbol::new(&env, "disputed"), escrow_id), reason);
 
         Ok(())
     }
@@ -309,8 +312,7 @@ impl EscrowContract {
             }
         }
 
-        env.events()
-            .publish((Symbol::new(&env, "resolved"), escrow_id), ());
+        events::publish(&env, (Symbol::new(&env, "resolved"), escrow_id), ());
 
         Ok(())
     }

@@ -2,7 +2,7 @@
 
 use super::*;
 use astraguard_shared::access::MultisigConfig;
-use soroban_sdk::testutils::Address as _;
+use soroban_sdk::testutils::{Address as _, Ledger as _};
 use soroban_sdk::vec;
 
 fn issue_token<'a>(
@@ -174,14 +174,7 @@ fn invalid_oracle_config_rejected_on_initialize() {
 
     let contract_id = env.register(InsurancePoolContract, ());
     let client = InsurancePoolContractClient::new(&env, &contract_id);
-    let result = client.try_initialize(
-        &admin,
-        &bad_oracle,
-        &asset,
-        &5_000u32,
-        &vec![&env],
-        &1u32,
-    );
+    let result = client.try_initialize(&admin, &bad_oracle, &asset, &5_000u32, &vec![&env], &1u32);
     assert_eq!(result, Err(Ok(Error::InvalidOracleConfig)));
 }
 

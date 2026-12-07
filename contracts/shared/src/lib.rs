@@ -5,5 +5,6 @@
 //! effect only after a delay users can see and react to.
 
 pub mod access;
+pub mod events;
 pub mod timelock;
 pub mod ttl;

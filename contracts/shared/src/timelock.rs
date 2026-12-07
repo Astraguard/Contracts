@@ -1,4 +1,5 @@
 use crate::access::{self, MultisigConfig};
+use crate::events;
 use soroban_sdk::{contracttype, Address, Env, Symbol};
 
 /// Delay between an admin change being proposed and it taking effect, so
@@ -45,8 +46,11 @@ pub fn propose_admin_change(env: &Env, candidate: Address) {
         },
     );
 
-    env.events()
-        .publish((Symbol::new(env, "admin_proposed"),), (candidate, ready_at));
+    events::publish(
+        env,
+        (Symbol::new(env, "admin_proposed"),),
+        (candidate, ready_at),
+    );
 }
 
 /// Executes a previously proposed admin change once the timelock has
@@ -65,7 +69,8 @@ pub fn execute_admin_change(env: &Env) -> Address {
     env.storage().instance().remove(&TimelockKey::PendingAdmin);
     access::set_admin(env, &pending.candidate);
 
-    env.events().publish(
+    events::publish(
+        env,
         (Symbol::new(env, "admin_changed"),),
         pending.candidate.clone(),
     );
@@ -89,7 +94,8 @@ pub fn propose_oracle_change(env: &Env, candidate: MultisigConfig) {
         },
     );
 
-    env.events().publish(
+    events::publish(
+        env,
         (Symbol::new(env, "oracle_proposed"),),
         (candidate.signers, candidate.threshold, ready_at),
     );
@@ -108,12 +114,11 @@ pub fn execute_oracle_change(env: &Env) -> MultisigConfig {
         panic!("timelock not elapsed");
     }
 
-    env.storage()
-        .instance()
-        .remove(&TimelockKey::PendingOracle);
+    env.storage().instance().remove(&TimelockKey::PendingOracle);
     access::set_oracle(env, &pending.candidate);
 
-    env.events().publish(
+    events::publish(
+        env,
         (Symbol::new(env, "oracle_changed"),),
         (
             pending.candidate.signers.clone(),
@@ -164,7 +169,7 @@ mod tests {
         }
     }
 
-    fn deploy(env: &Env, admin: &Address) -> TimelockTestContractClient<'_> {
+    fn deploy<'a>(env: &'a Env, admin: &Address) -> TimelockTestContractClient<'a> {
         let id = env.register(TimelockTestContract, ());
         let client = TimelockTestContractClient::new(env, &id);
         client.init(admin);

@@ -15,7 +15,7 @@
 #[cfg(test)]
 mod test;
 
-use astraguard_shared::{access, access::MultisigConfig, timelock, ttl};
+use astraguard_shared::{access, access::MultisigConfig, events, timelock, ttl};
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, token, Address, BytesN, Env, Symbol, Vec,
 };
@@ -43,6 +43,9 @@ pub enum Error {
     /// that has not yet reached `PaidOut`, regardless of when the claim was
     /// filed or approved.
     CoverageSuspended = 12,
+    /// The oracle multisig config passed to `initialize` is invalid
+    /// (threshold is zero or exceeds the signer count).
+    InvalidOracleConfig = 13,
 }
 
 #[contracttype]
@@ -152,8 +155,7 @@ impl InsurancePoolContract {
         token::Client::new(&env, &asset).transfer(&from, env.current_contract_address(), &amount);
         ttl::bump_instance(&env);
 
-        env.events()
-            .publish((Symbol::new(&env, "premium"), project), amount);
+        events::publish(&env, (Symbol::new(&env, "premium"), project), amount);
         Ok(())
     }
 
@@ -222,7 +224,8 @@ impl InsurancePoolContract {
             .set(&DataKey::TotalCoverage, &new_total);
         ttl::bump_instance(&env);
 
-        env.events().publish(
+        events::publish(
+            &env,
             (Symbol::new(&env, "coverage"), project),
             (status, new_amount),
         );
@@ -276,7 +279,8 @@ impl InsurancePoolContract {
             .set(&DataKey::ClaimCount, &(claim_id + 1));
         ttl::bump_instance(&env);
 
-        env.events().publish(
+        events::publish(
+            &env,
             (Symbol::new(&env, "claim_filed"), claim_id),
             (project, amount),
         );
@@ -356,8 +360,11 @@ impl InsurancePoolContract {
         );
         ttl::bump_instance(&env);
 
-        env.events()
-            .publish((Symbol::new(&env, "claim_rejected"), claim_id), member);
+        events::publish(
+            &env,
+            (Symbol::new(&env, "claim_rejected"), claim_id),
+            member,
+        );
 
         Ok(())
     }
@@ -424,8 +431,11 @@ impl InsurancePoolContract {
             &claim.amount,
         );
 
-        env.events()
-            .publish((Symbol::new(&env, "claim_paid"), claim_id), claim.amount);
+        events::publish(
+            &env,
+            (Symbol::new(&env, "claim_paid"), claim_id),
+            claim.amount,
+        );
 
         Ok(())
     }
@@ -485,7 +495,7 @@ impl InsurancePoolContract {
             .instance()
             .get(&DataKey::Committee)
             .unwrap_or(Vec::new(&env));
-        if committee.iter().any(|m| &m == &member) {
+        if committee.iter().any(|m| m == member) {
             return Err(Error::AlreadyCommitteeMember);
         }
         committee.push_back(member.clone());
@@ -494,8 +504,7 @@ impl InsurancePoolContract {
             .set(&DataKey::Committee, &committee);
         ttl::bump_instance(&env);
 
-        env.events()
-            .publish((Symbol::new(&env, "committee_added"),), member);
+        events::publish(&env, (Symbol::new(&env, "committee_added"),), member);
         Ok(())
     }
 
@@ -511,7 +520,7 @@ impl InsurancePoolContract {
         let mut updated: Vec<Address> = Vec::new(&env);
         let mut found = false;
         for m in committee.iter() {
-            if &m == &member {
+            if m == member {
                 found = true;
             } else {
                 updated.push_back(m);
@@ -520,13 +529,10 @@ impl InsurancePoolContract {
         if !found {
             return Err(Error::MemberNotFound);
         }
-        env.storage()
-            .instance()
-            .set(&DataKey::Committee, &updated);
+        env.storage().instance().set(&DataKey::Committee, &updated);
         ttl::bump_instance(&env);
 
-        env.events()
-            .publish((Symbol::new(&env, "committee_removed"),), member);
+        events::publish(&env, (Symbol::new(&env, "committee_removed"),), member);
         Ok(())
     }
 

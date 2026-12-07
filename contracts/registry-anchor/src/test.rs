@@ -2,7 +2,7 @@
 
 use super::*;
 use astraguard_shared::access::MultisigConfig;
-use soroban_sdk::testutils::Address as _;
+use soroban_sdk::testutils::{Address as _, Ledger as _};
 use soroban_sdk::vec;
 
 /// Build a 2-of-3 oracle multisig for use in tests.
@@ -139,12 +139,15 @@ fn get_flag_with_supersession_live_vs_retracted() {
 
     // Before supersession — should be live (supersession = None).
     let live = client.get_flag_with_supersession(&flag_id);
-    assert!(live.supersession.is_none());
+    assert_eq!(live.supersession, SupersessionState::Live);
 
     // After supersession — should be retracted.
     client.supersede_flag(&flag_id, &BytesN::from_array(&env, &[11u8; 32]));
     let retracted = client.get_flag_with_supersession(&flag_id);
-    assert!(retracted.supersession.is_some());
+    assert!(matches!(
+        retracted.supersession,
+        SupersessionState::Superseded(_)
+    ));
 }
 
 #[test]
@@ -164,6 +167,43 @@ fn invalid_oracle_config_rejected_on_initialize() {
     let client = RegistryAnchorContractClient::new(&env, &contract_id);
     let result = client.try_initialize(&admin, &bad_oracle);
     assert_eq!(result, Err(Ok(Error::InvalidOracleConfig)));
+}
+
+#[test]
+fn get_supersession_live_retracted_and_unknown() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, oracle, client) = setup(&env);
+    let subject = Address::generate(&env);
+    let flag_id = client.anchor_flag(
+        &subject,
+        &BytesN::from_array(&env, &[12u8; 32]),
+        &FlagCategory::Phishing,
+    );
+
+    // Live flag: no supersession recorded.
+    assert_eq!(client.get_supersession(&flag_id), None);
+
+    // Retracted flag: returns exactly what supersede_flag wrote.
+    let reason = BytesN::from_array(&env, &[13u8; 32]);
+    let written = client.supersede_flag(&flag_id, &reason);
+    let stored = client.get_supersession(&flag_id).unwrap();
+    assert_eq!(stored, written);
+    assert_eq!(stored.reason_hash, reason);
+    assert_eq!(stored.superseded_by, oracle);
+
+    // get_flag_with_supersession carries the same record.
+    assert_eq!(
+        client.get_flag_with_supersession(&flag_id).supersession,
+        SupersessionState::Superseded(written)
+    );
+
+    // Unknown flag id is an error, not `None`.
+    assert_eq!(
+        client.try_get_supersession(&999u64),
+        Err(Ok(Error::FlagNotFound))
+    );
 }
 
 // =============================================================================

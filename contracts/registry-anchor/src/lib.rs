@@ -23,16 +23,17 @@
 //! `supersede_flag(flag_id, reason_hash)` to attach a `Supersession`
 //! record. The original `Flag` record is untouched; the supersession is
 //! stored separately under `DataKey::Supersession(flag_id)` and its
-//! presence is exposed through `get_flag` (returns the `Flag` as-is) and
-//! `get_flag_with_supersession` (returns both together). Consumers of
+//! presence is exposed through `get_supersession` and
+//! `get_flag_with_supersession` (returns the `Flag` together with a
+//! `SupersessionState`); `get_flag` returns the `Flag` as-is. Consumers of
 //! `get_flags_for_subject` should call `get_flag_with_supersession` on
-//! each id and filter out any that carry a `Supersession` if they only
+//! each id and filter out any whose state is `Superseded` if they only
 //! want live flags.
 
 #[cfg(test)]
 mod test;
 
-use astraguard_shared::{access, access::MultisigConfig, timelock, ttl};
+use astraguard_shared::{access, access::MultisigConfig, events, timelock, ttl};
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, Address, BytesN, Env, Symbol, Vec,
 };
@@ -86,21 +87,36 @@ pub struct Flag {
 ///   anchored — taken from the ledger clock, not caller-supplied.
 /// - `superseded_by`: oracle multisig config that issued the supersession.
 #[contracttype]
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Supersession {
     pub reason_hash: BytesN<32>,
     pub superseded_at: u64,
     pub superseded_by: MultisigConfig,
 }
 
+/// Whether a flag is still live or has been retracted by the oracle.
+///
+/// Used as the `supersession` field of `FlagWithSupersession` instead of
+/// `Option<Supersession>`: soroban-sdk's `#[contracttype]` cannot convert an
+/// `Option` of a user-defined struct inside another contract type to XDR in
+/// test builds, so the field is modelled as an explicit enum. It carries the
+/// same information (`Live` == no supersession).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SupersessionState {
+    Live,
+    Superseded(Supersession),
+}
+
 /// Convenience wrapper returned by `get_flag_with_supersession`.
-/// `supersession` is `None` when the flag is live, `Some(...)` when
-/// it has been retracted by the oracle.
+/// `supersession` is `SupersessionState::Live` when the flag is live and
+/// `SupersessionState::Superseded(..)` when it has been retracted by the
+/// oracle.
 #[contracttype]
 #[derive(Clone)]
 pub struct FlagWithSupersession {
     pub flag: Flag,
-    pub supersession: Option<Supersession>,
+    pub supersession: SupersessionState,
 }
 
 #[contracttype]
@@ -117,11 +133,7 @@ pub struct RegistryAnchorContract;
 
 #[contractimpl]
 impl RegistryAnchorContract {
-    pub fn initialize(
-        env: Env,
-        admin: Address,
-        oracle: MultisigConfig,
-    ) -> Result<(), Error> {
+    pub fn initialize(env: Env, admin: Address, oracle: MultisigConfig) -> Result<(), Error> {
         if access::has_admin(&env) {
             return Err(Error::AlreadyInitialized);
         }
@@ -187,8 +199,7 @@ impl RegistryAnchorContract {
             ttl::PERSISTENT_BUMP_LEDGERS,
         );
 
-        env.events()
-            .publish((Symbol::new(&env, "flagged"), subject), flag_id);
+        events::publish(&env, (Symbol::new(&env, "flagged"), subject), flag_id);
 
         flag_id
     }
@@ -212,11 +223,7 @@ impl RegistryAnchorContract {
         access::require_oracle(&env);
 
         // Ensure the flag actually exists.
-        if !env
-            .storage()
-            .persistent()
-            .has(&DataKey::Flag(flag_id))
-        {
+        if !env.storage().persistent().has(&DataKey::Flag(flag_id)) {
             return Err(Error::FlagNotFound);
         }
 
@@ -246,7 +253,8 @@ impl RegistryAnchorContract {
         );
         ttl::bump_instance(&env);
 
-        env.events().publish(
+        events::publish(
+            &env,
             (Symbol::new(&env, "flag_superseded"),),
             (flag_id, supersession.superseded_at),
         );
@@ -268,11 +276,7 @@ impl RegistryAnchorContract {
     /// flag is still live. Returns `Error::FlagNotFound` if the flag
     /// itself does not exist.
     pub fn get_supersession(env: Env, flag_id: u64) -> Result<Option<Supersession>, Error> {
-        if !env
-            .storage()
-            .persistent()
-            .has(&DataKey::Flag(flag_id))
-        {
+        if !env.storage().persistent().has(&DataKey::Flag(flag_id)) {
             return Err(Error::FlagNotFound);
         }
         Ok(env
@@ -295,10 +299,14 @@ impl RegistryAnchorContract {
             .get(&DataKey::Flag(flag_id))
             .ok_or(Error::FlagNotFound)?;
 
-        let supersession: Option<Supersession> = env
+        let supersession = match env
             .storage()
             .persistent()
-            .get(&DataKey::Supersession(flag_id));
+            .get::<_, Supersession>(&DataKey::Supersession(flag_id))
+        {
+            Some(s) => SupersessionState::Superseded(s),
+            None => SupersessionState::Live,
+        };
 
         Ok(FlagWithSupersession { flag, supersession })
     }
@@ -306,7 +314,7 @@ impl RegistryAnchorContract {
     /// Returns all flag ids ever anchored against `subject`, including any
     /// that have since been superseded. Callers that only want live flags
     /// should call `get_flag_with_supersession` on each id and discard
-    /// those that carry a `Supersession`.
+    /// those whose `supersession` is `SupersessionState::Superseded`.
     pub fn get_flags_for_subject(env: Env, subject: Address) -> Vec<u64> {
         env.storage()
             .persistent()

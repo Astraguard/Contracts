@@ -1,3 +1,7 @@
 [toolchain]
-channel = "stable"
+# Pinned so local builds and CI produce the same wasm. Bump deliberately
+# (and in the same PR as any CI change) rather than tracking `stable`.
+channel = "1.100.1"
 targets = ["wasm32v1-none"]
+components = ["rustfmt", "clippy"]
+profile = "minimal"
