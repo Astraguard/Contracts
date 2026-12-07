@@ -1,16 +1,27 @@
 # Astraguard Contracts
 
 [![Soroban Contract CI](https://github.com/Astraguard/Contracts/actions/workflows/contract-ci.yml/badge.svg)](https://github.com/Astraguard/Contracts/actions/workflows/contract-ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 Soroban smart contracts for Astraguard, the trust and safety layer for Stellar: conditional payment escrow with dispute resolution, an insurance pool that backs verified projects with real coverage, and a registry anchor that timestamps confirmed fraud flags on-chain for public auditability.
 
-This repository is the **on-chain layer only**: escrow, insurance pool, and registry anchor contracts. Off-chain verification, scoring, and any dashboard/frontend are out of scope here.
+> **Project status: pre-audit, testnet only.** These contracts have **not** been audited and are **not** deployed to mainnet. Do not use them to hold real value. The gates for mainnet are in [`docs/mainnet-readiness.md`](docs/mainnet-readiness.md); vulnerabilities go through [SECURITY.md](SECURITY.md).
+
+This repository is the **on-chain layer only**: escrow, insurance pool, and registry anchor contracts. Astraguard is three repositories:
+
+| Repo | What it does | How it talks to these contracts |
+|---|---|---|
+| **Astraguard/Contracts** (this repo) | Soroban contracts: escrow, insurance pool, registry anchor | n/a |
+| [Astraguard/Backend](https://github.com/Astraguard/Backend) | Indexers, trust scoring, fraud review, public API ([OpenAPI spec](https://github.com/Astraguard/Backend/blob/main/src/api/openapi.yaml)) | Its oracle signer set calls `set_coverage`, `anchor_flag` and `supersede_flag`; its indexer consumes the contracts' events |
+| [Astraguard/Frontend](https://github.com/Astraguard/Frontend) | Dashboard, browser extension, embeddable trust widgets | Users sign `create` / `release` / `dispute` / `file_claim` etc. with their wallet; reads come from the Backend API |
+
+Per-contract storage, auth, events and errors are documented in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Overview
 
 Astraguard's contracts give the Stellar ecosystem safety primitives that rarely exist on-chain: payments that only release when a condition is actually met (or an arbiter says otherwise), capital-backed insurance for projects that pass off-chain verification, and a public, immutable record of confirmed fraud that any wallet or protocol can check before trusting a counterparty.
 
-Every privileged write — coverage decisions, fraud flags — is gated to a single oracle address; nothing in these contracts trusts off-chain data except through that one authorized account.
+Every privileged write — coverage decisions, fraud flags — is gated to the oracle, an M-of-N `MultisigConfig` signer set; nothing in these contracts trusts off-chain data except through that signer set. Escrow disputes are decided by a per-escrow arbiter `MultisigConfig`.
 
 ## Features
 
@@ -70,7 +81,7 @@ graph TB
     end
 
     BY -->|create, funds locked| ESC
-    SE -->|release| ESC
+    BY -->|release| ESC
     BY -->|dispute| ESC
     SE -->|dispute| ESC
     AR -->|resolve| ESC
@@ -139,7 +150,8 @@ Outcomes enforced on-chain once an arbiter resolves a dispute (`Decision`):
 - `reject_claim(claim_id, member)` — any single committee member can reject a still-`Filed` claim
 - `payout(claim_id)` — disburses an `Approved` claim from pooled capital
 - `get_coverage(project)`, `get_claim(claim_id)`, `pool_balance()` — queries
-- `propose_admin(candidate)` / `accept_admin()`
+- `add_committee_member(member)` / `remove_committee_member(member)` — **admin-only** committee management
+- `propose_admin(candidate)` / `accept_admin()`, `propose_oracle(config)` / `accept_oracle()` — timelocked admin and oracle rotation
 
 ### `registry-anchor`
 
@@ -148,9 +160,9 @@ Outcomes enforced on-chain once an arbiter resolves a dispute (`Decision`):
 - `supersede_flag(flag_id, reason_hash)` — **oracle-only**; marks a previously anchored flag as retracted/corrected without deleting the original record (tamper-evidence is preserved). `reason_hash` is the hash of the off-chain correction document. Returns the written `Supersession`. Errors with `AlreadySuperseded` if called twice on the same flag.
 - `get_flag(flag_id)` — returns the raw `Flag`; does **not** indicate supersession on its own
 - `get_supersession(flag_id)` — returns `Some(Supersession)` if the flag has been retracted, `None` if it is still live
-- `get_flag_with_supersession(flag_id)` — preferred query; returns `FlagWithSupersession { flag, supersession }` so consumers can distinguish live from retracted in a single call
-- `get_flags_for_subject(subject)` — returns all flag ids ever anchored against `subject`, including superseded ones; call `get_flag_with_supersession` on each id and filter out those with a non-`None` supersession to see only live flags
-- `propose_admin(candidate)` / `accept_admin()`
+- `get_flag_with_supersession(flag_id)` — preferred query; returns `FlagWithSupersession { flag, supersession }` where `supersession` is `SupersessionState::Live` or `SupersessionState::Superseded(Supersession)`, so consumers can distinguish live from retracted in a single call
+- `get_flags_for_subject(subject)` — returns all flag ids ever anchored against `subject`, including superseded ones; call `get_flag_with_supersession` on each id and filter out those whose state is `Superseded` to see only live flags
+- `propose_admin(candidate)` / `accept_admin()`, `propose_oracle(config)` / `accept_oracle()` — timelocked admin and oracle rotation
 
 ## Escrow Lifecycle — Sequence Diagram
 
@@ -231,7 +243,7 @@ Filed ──approve_claim (≥ threshold)──▶ Approved ──payout──�
 ## Security Features
 
 1. **Escrow Fund Isolation**: Each escrow's funds and status are tracked independently — no commingling across buyers or sellers
-2. **Arbiter/Committee-Gated Actions**: `resolve` requires M-of-N authorisation from the escrow's arbiter multisig; `set_coverage`/`anchor_flag` require M-of-N authorisation from the oracle multisig; `approve_claim`/`reject_claim` require committee membership — all enforced via `require_auth` on each signer, not just a convention. A single compromised key cannot unilaterally resolve disputes or anchor false flags.
+2. **Arbiter/Committee-Gated Actions**: `resolve` requires multisig authorisation from the escrow's arbiter `MultisigConfig`; `set_coverage`/`anchor_flag`/`supersede_flag` require multisig authorisation from the oracle `MultisigConfig` (the contract requires the **first `threshold` signers in list order** — see [ARCHITECTURE.md](ARCHITECTURE.md#accessrs-roles)); `approve_claim`/`reject_claim` require committee membership — all enforced via `require_auth` on each signer, not just a convention. A single compromised key cannot unilaterally resolve disputes or anchor false flags.
 3. **Atomic Settlement**: Release, dispute-split, and claim payouts move funds in the same transaction as the state transition — no partial payouts
 4. **Solvency Guard**: `insurance-pool` rejects new active coverage that would push total exposure past `coverage_ratio_bps` of the pool's actual token balance
 5. **Immutable Registry**: Anchored fraud flags cannot be edited or deleted once confirmed; timestamps come from the ledger clock, not the caller. If the oracle anchors a flag in error, `supersede_flag` attaches a `Supersession` record alongside the original without touching it — the original entry remains on-chain for tamper-evidence, while the supersession signals to consumers that the flag has been retracted
@@ -240,64 +252,126 @@ Filed ──approve_claim (≥ threshold)──▶ Approved ──payout──�
 8. **Checks-Effects-Interactions**: `escrow::release`/`resolve` and `insurance-pool::payout` write settled state (status, TTL, coverage totals) before invoking the token contract's `transfer`, not after — a panicking or malicious `asset` contract can't reenter to see (or exploit) stale `Active`/`Approved` state, and a failed transfer still rolls back the whole call in Soroban, so this costs nothing on the success path
 9. **Freeze Semantics on Payout**: `insurance-pool::payout` re-checks the project's coverage status at disbursement time, not just at `file_claim`. If the oracle suspends or removes coverage after a claim is filed or approved (e.g. because a fraud flag is anchored via the registry), `payout` returns `CoverageSuspended` and no funds move — the claim stays in `Approved` state for the committee to re-evaluate
 
-**Known gaps, called out rather than hidden:** There is no pause/circuit-breaker function; none is implemented, so none is claimed here. TTL threshold/bump constants in `ttl.rs` are reasonable starting values, not tuned against a specific network's rent-fee economics yet. `env.events().publish(...)` is deprecated in favor of the `#[contractevent]` macro (soroban-sdk 26); migrating changes the on-chain event encoding, so it's left as a deliberate follow-up rather than a drive-by rename — see Roadmap.
+**Known gaps, called out rather than hidden:** The contracts are unaudited. There is no pause/circuit-breaker function and no upgrade entrypoint; none is implemented, so none is claimed here. `initialize` requires no auth, so initialize immediately after deploying. The full list is in [ARCHITECTURE.md → Known limitations](ARCHITECTURE.md#known-limitations). TTL threshold/bump constants in `ttl.rs` are reasonable starting values, not tuned against a specific network's rent-fee economics yet. `env.events().publish(...)` is deprecated in favor of the `#[contractevent]` macro (soroban-sdk 26); migrating changes the on-chain event encoding, so it's left as a deliberate follow-up rather than a drive-by rename — see Roadmap.
 
 ## Quick Start
 
-Requires a Rust toolchain with the `wasm32v1-none` target (see `rust-toolchain.toml`) and the [`stellar` CLI](https://developers.stellar.org/docs/tools/stellar-cli).
+### Prerequisites
 
-### 1. Build and test
+| Tool | Version | Where it's pinned |
+|---|---|---|
+| Rust | **1.100.1** with `rustfmt`, `clippy` | `rust-toolchain.toml` (rustup installs it automatically) |
+| wasm target | `wasm32v1-none` | `rust-toolchain.toml` (required by soroban-sdk ≥ 22) |
+| soroban-sdk | **=26.1.0** | `[workspace.dependencies]` in `Cargo.toml` |
+| stellar-cli | **30.0.1** | `.github/workflows/contract-ci.yml` ([install guide](https://developers.stellar.org/docs/tools/cli/install-cli), e.g. `cargo install --locked stellar-cli@30.0.1`) |
+
+### 1. Set up from a fresh clone
 
 ```bash
-cargo test --workspace
-./scripts/build.sh
+git clone https://github.com/Astraguard/Contracts.git
+cd Contracts
+rustup show          # installs the pinned toolchain, wasm target and components
+stellar --version    # expect 30.0.1
 ```
 
-`scripts/build.sh` builds all three contracts for `wasm32v1-none` and runs `stellar contract optimize` on each.
+### 2. Check, test and build
 
-### 2. Deploy
+These are the same commands CI runs:
 
 ```bash
-./scripts/deploy.sh testnet <source-account>
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace          # no network, account or secrets needed
+bash scripts/build.sh           # stellar contract build (optimized) + wasm sizes
 ```
 
-This deploys `escrow`, `insurance-pool`, and `registry-anchor` and writes their contract IDs to `deployments/testnet.json`. It does **not** call `initialize` — each contract's constructor arguments (admin, oracle, asset, committee, ...) depend on addresses specific to your deployment.
+The optimized contracts are written to `target/wasm32v1-none/release/{escrow,insurance_pool,registry_anchor}.wasm`.
 
-### 3. Initialize each contract
+### 3. Deploy to testnet
+
+Use a **throwaway** identity. Never commit keys; `stellar keys` stores them outside the repo.
 
 ```bash
-stellar contract invoke --id <ESCROW_ID> --source <source-account> --network testnet \
-  -- initialize --admin <ADMIN_ADDRESS>
+stellar keys generate astraguard-dev --network testnet --fund
+./scripts/deploy.sh testnet astraguard-dev
+```
 
-stellar contract invoke --id <INSURANCE_POOL_ID> --source <source-account> --network testnet \
-  -- initialize --admin <ADMIN_ADDRESS> \
-     --oracle '{"signers":["<ORACLE_SIGNER_1>","<ORACLE_SIGNER_2>"],"threshold":2}' \
-     --asset <TOKEN_ADDRESS> \
-     --coverage_ratio_bps 5000 --committee '[<MEMBER_1>,<MEMBER_2>]' --approval_threshold 2
+`deploy.sh` deploys all three contracts and writes their IDs to `deployments/testnet.json`. It does **not** call `initialize`, and `initialize` requires no auth, so initialize right away (step 4).
 
-stellar contract invoke --id <REGISTRY_ANCHOR_ID> --source <source-account> --network testnet \
-  -- initialize --admin <ADMIN_ADDRESS> \
-     --oracle '{"signers":["<ORACLE_SIGNER_1>","<ORACLE_SIGNER_2>"],"threshold":2}'
+**Deployed testnet contract IDs:** none yet — every entry in [`deployments/testnet.json`](deployments/testnet.json) is `null`. Deployments are recorded there when made.
+
+### 4. Initialize and invoke on testnet
+
+The examples below use a 1-of-1 multisig controlled by the same throwaway key, so the CLI can sign everything; production roles are M-of-N signer sets. Run `stellar contract invoke --id <ID> --network testnet -- <function> --help` to see every argument's expected format.
+
+```bash
+ME=$(stellar keys public-key astraguard-dev)
+XLM=$(stellar contract id asset --asset native --network testnet)   # native XLM token contract
+ESCROW=$(jq -r '.contracts.escrow' deployments/testnet.json)
+POOL=$(jq -r '.contracts["insurance-pool"]' deployments/testnet.json)
+REGISTRY=$(jq -r '.contracts["registry-anchor"]' deployments/testnet.json)
+ONE_OF_ONE="{\"signers\":[\"$ME\"],\"threshold\":1}"
+HASH=0000000000000000000000000000000000000000000000000000000000000001   # BytesN<32> as hex
+inv() { stellar contract invoke --source astraguard-dev --network testnet --id "$@"; }
+```
+
+**escrow**: lock 1 XLM (amounts are in stroops), then release, or dispute and resolve:
+
+```bash
+inv $ESCROW -- initialize --admin $ME
+SELLER=$(stellar keys generate seller --network testnet --fund >/dev/null && stellar keys public-key seller)
+ID=$(inv $ESCROW -- create --buyer $ME --seller $SELLER --arbiter "$ONE_OF_ONE" \
+      --asset $XLM --amount 10000000 --timeout $(( $(date +%s) + 3600 )) --conditions $HASH)
+inv $ESCROW -- get_escrow --escrow_id $ID
+inv $ESCROW -- release --escrow_id $ID              # buyer confirms before timeout
+# or: inv $ESCROW -- dispute --escrow_id $ID --caller $ME --reason $HASH
+#     inv $ESCROW -- resolve --escrow_id $ID --decision '{"Split":6000}'   # or ReleaseToSeller / RefundToBuyer
+```
+
+**insurance-pool**: fund the pool, grant coverage, file → approve → pay a claim:
+
+```bash
+inv $POOL -- initialize --admin $ME --oracle "$ONE_OF_ONE" --asset $XLM \
+   --coverage_ratio_bps 5000 --committee "[\"$ME\"]" --approval_threshold 1
+PROJECT=$(stellar keys generate project --network testnet >/dev/null && stellar keys public-key project)
+inv $POOL -- deposit_premium --from $ME --project $PROJECT --amount 100000000
+inv $POOL -- set_coverage --project $PROJECT --status Active --amount 20000000
+CLAIM=$(inv $POOL -- file_claim --project $PROJECT --victim $ME --amount 5000000 --evidence_hash $HASH)
+inv $POOL -- approve_claim --claim_id $CLAIM --member $ME
+inv $POOL -- payout --claim_id $CLAIM
+inv $POOL -- get_claim --claim_id $CLAIM
+```
+
+**registry-anchor**: anchor, query and supersede a flag:
+
+```bash
+inv $REGISTRY -- initialize --admin $ME --oracle "$ONE_OF_ONE"
+FLAG=$(inv $REGISTRY -- anchor_flag --subject $PROJECT --record_hash $HASH --category Scam)
+inv $REGISTRY -- get_flags_for_subject --subject $PROJECT
+inv $REGISTRY -- supersede_flag --flag_id $FLAG --reason_hash $HASH
+inv $REGISTRY -- get_flag_with_supersession --flag_id $FLAG
 ```
 
 ## How It Works
 
-1. **Escrow** — Buyer calls `create`; funds lock in one signed transaction. Seller (or anyone, post-timeout) calls `release` for the happy path. Either party can `dispute`; the arbiter's `resolve` call is final and moves funds per its `Decision`.
+1. **Escrow** — Buyer calls `create`; funds lock in one signed transaction. The buyer calls `release` to confirm (or anyone can, once `timeout` has passed) and funds go to the seller. Either party can `dispute`; the arbiter's `resolve` call is final and moves funds per its `Decision`.
 2. **Insurance** — Premiums accumulate via `deposit_premium`. The oracle (driven by the backend's trust-score service) grants `Active` coverage via `set_coverage`, capped by the solvency guard. A victim files a claim; the claims committee reaches `approval_threshold` via `approve_claim` (or any member can `reject_claim`); an approved claim is disbursed via `payout`.
 3. **Registry** — Once the backend's two-person review confirms a fraud report, the oracle calls `anchor_flag`. The hash and ledger timestamp are permanent; anyone can call `get_flags_for_subject` before trusting an address. If a flag was anchored in error, the oracle calls `supersede_flag` — the original record stays on-chain for tamper-evidence and a `Supersession` is attached alongside it. Consumers should use `get_flag_with_supersession` to distinguish live flags from retracted ones.
 
 ## Testing
 
 ```bash
-cargo test --workspace
+cargo test --workspace                 # everything
+cargo test -p insurance-pool           # one crate
 ```
 
-Current unit test coverage, per contract (`contracts/<name>/src/test.rs`):
-- **escrow**: create + happy-path release; dispute → arbiter split resolution; non-party cannot dispute
-- **insurance-pool**: premium deposit → coverage → claim → committee approval → payout; coverage rejected beyond the solvency ratio; committee member rejection of a filed claim; non-committee members can't approve or reject
-- **registry-anchor**: anchor + query a flag by id and by subject; multiple flags accumulate per subject; `supersede_flag` happy path, idempotency guard (`AlreadySuperseded`), and unknown-flag guard (`FlagNotFound`); `get_flag_with_supersession` returns live vs retracted state correctly
+Tests use soroban-sdk `testutils` only (contracts and Stellar Asset Contracts registered in-test); they need no network, funded account or secrets. Current unit tests, per crate:
+- **escrow** (`contracts/escrow/src/test.rs`): create + release; dispute → `Split`, `ReleaseToSeller` and `RefundToBuyer` resolutions; non-party cannot dispute; invalid arbiter config; timelocked admin handover
+- **insurance-pool** (`contracts/insurance-pool/src/test.rs`): premium → coverage → claim → approval → payout; solvency-ratio rejection; committee rejection; non-member cannot approve/reject; invalid oracle config; admin and oracle handover
+- **registry-anchor** (`contracts/registry-anchor/src/test.rs`): anchor + query by id and subject; flags accumulate per subject; `supersede_flag` happy path, `AlreadySuperseded`, `FlagNotFound`; `get_supersession` and `get_flag_with_supersession` live vs retracted; invalid oracle config; admin and oracle handover
+- **shared** (`contracts/shared/src`): admin and oracle timelocks; event publishing encoding
 
-Not yet covered: cross-contract integration scenarios (see `tests/README.md`), and this test suite has not been run against a live Rust/Soroban toolchain in this environment — verify with `cargo test --workspace` before relying on it.
+Not yet covered: auth-failure tests (every test currently uses `mock_all_auths`), event assertions per contract, most error paths, and cross-contract integration scenarios (see `tests/README.md`). These are tracked as contributor issues.
 
 ## MVP Scope
 
@@ -319,15 +393,16 @@ Insurance pool and registry anchor are scaffolded and unit-tested but not yet wi
 - [x] Checks-effects-interactions ordering on all fund-transferring calls (`escrow::release`/`resolve`, `insurance-pool::payout`)
 - [x] Freeze semantics for `insurance-pool::payout` — coverage status is re-checked at payout time; a project suspended or removed after filing/approval returns `CoverageSuspended` and blocks disbursement
 - [ ] Migrate event emission from `env.events().publish(...)` to the `#[contractevent]` macro
-- [x] Replace single-address `arbiter`/`oracle`/committee members with real multisig accounts
+- [x] Replace single-address `arbiter`/`oracle` with M-of-N `MultisigConfig` signer sets (claims-committee members are still individual addresses; the committee as a whole is M-of-N via `approval_threshold`)
 - [ ] Cross-contract integration tests (see `tests/README.md`)
 - [ ] Validate TTL threshold/bump constants against target network rent economics
+- [ ] Pause / circuit breaker (#9)
 - [ ] External audit
 - [ ] Mainnet launch — see [`docs/mainnet-readiness.md`](docs/mainnet-readiness.md) for the full gate checklist (closes #11)
 
 ## Dependencies
 
-- `soroban-sdk = "26.1.0"` — Soroban smart contract SDK (the only external dependency; see `Cargo.toml`)
+- `soroban-sdk = "=26.1.0"` — Soroban smart contract SDK (the only external dependency; pinned exactly in `Cargo.toml`)
 
 ## Error Codes
 
@@ -361,6 +436,7 @@ Insurance pool and registry anchor are scaffolded and unit-tested but not yet wi
 | 10 | `AlreadyCommitteeMember` | `add_committee_member` called for an address already on the committee |
 | 11 | `MemberNotFound` | `remove_committee_member` called for an address not on the committee |
 | 12 | `CoverageSuspended` | `payout` called for a claim whose project's coverage is no longer `Active`; suspension after filing or approval blocks payout (Freeze semantics) |
+| 13 | `InvalidOracleConfig` | `oracle.threshold` is zero or exceeds the signer count at `initialize` |
 
 ### `registry-anchor`
 
@@ -395,7 +471,7 @@ Insurance pool and registry anchor are scaffolded and unit-tested but not yet wi
 
 ## License
 
-MIT
+Licensed under the [Apache License, Version 2.0](LICENSE), the same license as [Astraguard/Frontend](https://github.com/Astraguard/Frontend).
 
 ## Support
 
@@ -403,12 +479,14 @@ MIT
 - Stellar Discord: https://discord.gg/stellar
 - Stellar Developers: https://developers.stellar.org
 
-## Contributing
+## Contributing / Drips Wave
 
-Contributions are welcome. Before opening a PR:
-- `cargo test --workspace` passes
-- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets` are clean
-- New functions include unit tests in the relevant `src/test.rs`
-- Changes to escrow split logic, coverage solvency math, or the registry's oracle-gating get explicit review — these are the paths that move funds or make public trust claims
+Contributions are welcome, and this repo takes part in the [Stellar Wave on Drips](https://www.drips.network/wave).
+
+1. Read [CONTRIBUTING.md](CONTRIBUTING.md) (local checks, test expectations, contract change rules) and [ARCHITECTURE.md](ARCHITECTURE.md).
+2. Pick an open issue with scope and acceptance criteria and **get assigned through Drips Wave before starting**.
+3. Open a PR that says `Closes #N` and fills in the PR template's checks and "Contract impact" section.
+
+Maintainers aim to respond to PRs within 48 hours. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report vulnerabilities privately per [SECURITY.md](SECURITY.md).
 
 **If you run `cargo update`:** `soroban-env-host` (a transitive dev/test dependency of `soroban-sdk`) declares `ed25519-dalek = ">=2.0.0"` with no upper bound. `soroban-sdk` itself pins `^2`. If a new `ed25519-dalek` major version is published, an unconstrained `cargo update` can resolve two incompatible major versions into the tree and fail to build with a `CryptoRng`/`rand_core` trait-bound error. If that happens, re-pin with `cargo update -p ed25519-dalek --precise <latest 2.x>` rather than chasing the newer major version.

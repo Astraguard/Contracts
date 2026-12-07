@@ -1,0 +1,41 @@
+name: Feature request
+description: Propose new contract behaviour, a new entrypoint, or a tooling improvement.
+labels: ["type: enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - escrow
+        - insurance-pool
+        - registry-anchor
+        - shared (access / timelock / ttl / events)
+        - scripts / deployments
+        - CI / tooling
+        - docs
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What can't be done today, or what is risky today? Cite files and functions.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The change you'd make. Include new storage keys, auth requirements, events and error codes if any.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Security / storage / compatibility impact
+      description: Who must authorise the new behaviour? Does it change storage layout, TTL, event encoding or the public interface?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

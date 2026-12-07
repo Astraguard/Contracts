@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Astraguard/Contracts/security/advisories/new
+    about: Please report vulnerabilities privately via GitHub Security Advisories, never as a public issue. See SECURITY.md.
+  - name: Backend / scoring / indexer / API issues
+    url: https://github.com/Astraguard/Backend/issues
+    about: Trust scores, the oracle service, event indexing and the API belong in Astraguard/Backend.
+  - name: Dashboard / extension / widget issues
+    url: https://github.com/Astraguard/Frontend/issues
+    about: UI, wallet-connection and badge issues belong in Astraguard/Frontend.

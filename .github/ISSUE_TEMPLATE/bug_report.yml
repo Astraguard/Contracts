@@ -1,0 +1,49 @@
+name: Bug report
+description: A contract, script or CI behaviour that doesn't match the code's documented intent.
+labels: ["type: bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security issues (loss of funds, auth bypass, solvency or registry-integrity bugs) must not be filed here.**
+        Report them privately: https://github.com/Astraguard/Contracts/security/advisories/new
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - escrow
+        - insurance-pool
+        - registry-anchor
+        - shared (access / timelock / ttl / events)
+        - scripts / deployments
+        - CI / tooling
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you observed and what you expected instead. Cite the function (e.g. `insurance-pool::payout`).
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Ideally a failing soroban-sdk testutils test, or the exact commands.
+      placeholder: |
+        cargo test -p insurance-pool <test_name>
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Commit SHA, `rustc --version`, `stellar --version`, network (local tests / testnet).
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Test output or `stellar contract invoke` output. Never paste secret keys (S...), seed phrases or identity files.
+      render: shell
