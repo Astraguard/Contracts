@@ -12,8 +12,9 @@ issues so reviewers can see the full picture from any entry point.
 
 - [ ] Engage an audit firm with Soroban / Rust experience
 - [ ] Provide auditors with: all three contract sources (`escrow`, `insurance-pool`,
-  `registry-anchor`), `astraguard-shared`, the README security section, and the
-  `ARCHITECTURE.md` (once written)
+  `registry-anchor`), `astraguard-shared`, the README security section, and
+  [`ARCHITECTURE.md`](../ARCHITECTURE.md) (storage, auth, events, errors and known
+  limitations per contract)
 - [ ] Receive final audit report with no critical or high findings open
 - [ ] Publish the audit report (or a summary) in `docs/audit/` before mainnet deploy
 - [ ] All medium/low findings triaged — each either fixed or explicitly accepted with
@@ -25,14 +26,17 @@ issues so reviewers can see the full picture from any entry point.
 
 ## 2. Multisig for Privileged Roles
 
-The README currently calls this out as a known gap:
-> "arbiter, oracle, and each committee member are currently single Stellar addresses,
-> not on-chain multisig accounts — a real multisig/timelock behind each of those roles
-> is real work before mainnet."
+The `oracle` (insurance-pool, registry-anchor) and each escrow's `arbiter` are now
+on-chain `MultisigConfig` signer sets (merged in #22). Note that the contract
+requires the **first `threshold` signers in list order** and does not reject
+duplicate signers (see ARCHITECTURE.md → Known limitations). Claims-committee
+members are still individual addresses.
 
-- [ ] `oracle` address replaced by a multisig account (≥ 2-of-N signers)
-- [ ] Each `arbiter` address in production escrows is a multisig account or a
-  well-documented trusted party with a disclosed key-management policy
+- [ ] Production oracle `MultisigConfig` uses ≥ 2 distinct signers with
+  `threshold` ≥ 2, ordered deliberately (only the first `threshold` sign)
+- [ ] Each `arbiter` config in production escrows has distinct signers that do not
+  include the buyer or seller, or is a well-documented trusted party with a
+  disclosed key-management policy
 - [ ] Each `committee` member address for `insurance-pool` is a multisig account or
   covered by the same policy
 - [ ] Key-management runbook documented in `docs/operations.md`
@@ -53,8 +57,10 @@ The README notes:
   `stellar-cli network status`
 - [ ] Calculate worst-case TTL extension cost per call for each contract under peak
   load assumptions
-- [ ] Update `MIN_TTL_THRESHOLD`, `TTL_BUMP_AMOUNT`, and instance-level constants in
+- [ ] Update `INSTANCE_THRESHOLD_LEDGERS`, `INSTANCE_BUMP_LEDGERS`,
+  `PERSISTENT_THRESHOLD_LEDGERS` and `PERSISTENT_BUMP_LEDGERS` in
   `contracts/shared/src/ttl.rs` to values derived from that analysis
+- [ ] Decide whether read-only getters should extend TTL (they currently don't)
 - [ ] Verify that no live escrow, claim, or flag record can silently expire between
   typical user interactions (use the escrow timeout as the lower bound)
 - [ ] Re-run `cargo test --workspace` with the updated constants; confirm nothing regresses
@@ -102,7 +108,10 @@ The README flags this as a deliberate follow-up:
 
 - [ ] `scripts/deploy.sh mainnet <source-account>` run successfully; output recorded in
   `deployments/mainnet.json`
-- [ ] Each contract initialized with real mainnet addresses (per README Quick Start §3):
+- [ ] Each contract initialized **immediately after deploy**: `initialize` requires no
+  auth, so the first caller sets admin and oracle. Verify the stored roles before
+  announcing contract IDs. Initialize with real mainnet addresses (per README Quick
+  Start §4):
   - [ ] `escrow` — `initialize(admin=<ADMIN_ADDRESS>)`
   - [ ] `insurance-pool` — `initialize(admin, oracle, asset, coverage_ratio_bps,
     committee, approval_threshold)` with live multisig addresses
@@ -122,7 +131,9 @@ The README flags this as a deliberate follow-up:
 - [ ] On-call runbook for the claims committee (what to do if a payout is stuck)
 - [ ] Incident-response plan for a compromised oracle or admin key
 - [ ] `docs/operations.md` written and reviewed by at least one other team member
-- [ ] `SECURITY.md` (responsible-disclosure policy) added to the repo root
+- [x] `SECURITY.md` (responsible-disclosure policy) added to the repo root
+- [ ] Decide and document the emergency response given there is no pause and no
+  upgrade entrypoint (#9)
 
 ---
 

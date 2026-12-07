@@ -7,8 +7,15 @@ members = [
     "contracts/registry-anchor",
 ]
 
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/Astraguard/Contracts"
+publish = false
+
 [workspace.dependencies]
-soroban-sdk = "26.1.0"
+# Exact pin: contract wasm and test snapshots depend on the SDK version.
+soroban-sdk = "=26.1.0"
 astraguard-shared = { path = "contracts/shared" }
 
 [profile.release]

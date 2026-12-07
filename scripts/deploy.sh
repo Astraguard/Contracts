@@ -5,6 +5,10 @@ set -euo pipefail
 # Deploys escrow, insurance-pool, and registry-anchor and records the
 # resulting contract IDs in deployments/<network>.json.
 #
+# <source-account> is the name of a `stellar keys` identity (for testnet,
+# create a throwaway one with `stellar keys generate <name> --network testnet
+# --fund`). No key material is read from or written to this repository.
+#
 # Run scripts/build.sh first so the optimized wasm files exist. This script
 # only deploys — it does NOT call initialize() on any contract, since each
 # contract's constructor args (admin, oracle, asset, committee, ...) depend
@@ -19,7 +23,7 @@ WASM_DIR="target/wasm32v1-none/release"
 deploy_one() {
   local wasm_name="$1"
   stellar contract deploy \
-    --wasm "${WASM_DIR}/${wasm_name}.optimized.wasm" \
+    --wasm "${WASM_DIR}/${wasm_name}.wasm" \
     --source "${SOURCE}" \
     --network "${NETWORK}"
 }

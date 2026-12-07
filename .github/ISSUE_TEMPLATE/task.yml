@@ -1,0 +1,61 @@
+name: Task (contributor-ready)
+description: A scoped, independently shippable piece of work with acceptance criteria. Used for Drips Wave issues.
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why this matters. Cite the file and function, and link the relevant ARCHITECTURE.md section.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: Exactly what to change.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files involved
+      placeholder: |
+        - contracts/insurance-pool/src/lib.rs
+        - contracts/insurance-pool/src/test.rs
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      value: |
+        - [ ] ...
+        - [ ] Happy-path, auth-failure and error-path tests added (soroban-sdk testutils, no network)
+        - [ ] `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `stellar contract build` pass
+        - [ ] README / ARCHITECTURE.md updated if storage, auth, events or errors changed
+    validations:
+      required: true
+  - type: textarea
+    id: how-to-test
+    attributes:
+      label: How to test
+      placeholder: cargo test -p <crate> <test_name>
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Security considerations
+      description: Auth, storage/TTL, events, invariants touched.
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+  - type: dropdown
+    id: complexity
+    attributes:
+      label: Suggested complexity
+      options:
+        - Trivial (docs, small fix, single test)
+        - Medium (standard feature / involved fix)
+        - High (complex feature, refactor, cross-contract integration)

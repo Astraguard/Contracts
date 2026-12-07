@@ -5,3 +5,7 @@
 .env.local
 .soroban
 **/test_snapshots/
+
+# local stellar-cli / soroban identities and network config
+.stellar/
+identity/

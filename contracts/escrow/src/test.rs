@@ -2,7 +2,7 @@
 
 use super::*;
 use astraguard_shared::access::MultisigConfig;
-use soroban_sdk::testutils::Address as _;
+use soroban_sdk::testutils::{Address as _, Ledger as _};
 use soroban_sdk::vec;
 
 fn issue_token<'a>(
